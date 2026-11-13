@@ -6,7 +6,7 @@ return [
     'name' => 'SendIt',
     'name_lower' => 'sendit',
     'name_short' => 'si',
-    'version' => '3.1.7',
+    'version' => '3.1.8',
     'release' => 'pl',
     'php_version' => '8.1',
 
