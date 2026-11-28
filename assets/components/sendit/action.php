@@ -25,8 +25,14 @@ $sendit = new SendIt($modx, (string)$preset, (string)$formName);
 $sessionManager = new SessionManager($modx);
 $session = $sessionManager->get();
 
+// Свежий токен без загрузки страницы: JS зовёт перед истечением текущего и после отказа по токену
+if ($action === 'token') {
+    $data = TokenTtl::refresh($modx, $sessionManager);
+    die(json_encode($data ? ['success' => true, 'message' => '', 'data' => $data] : $sendit->error('si_msg_token_err', ['tokenError' => true])));
+}
+
 if (!TokenTtl::isValid($modx, $session, (string)$token)) {
-    die(json_encode($sendit->error('si_msg_token_err')));
+    die(json_encode($sendit->error('si_msg_token_err', ['tokenError' => true])));
 }
 
 $res = [];

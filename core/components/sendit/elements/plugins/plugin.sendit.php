@@ -42,14 +42,13 @@ switch ($modx->event->name) {
         // запросы, отправленные одновременно с другой загрузкой страницы той же сессии.
         $token = TokenTtl::issue($modx, $sessionManager->get());
 
-        $data = [
+        $data = array_merge(TokenTtl::cookieData($modx, $token), [
             'simsgantispam' => $modx->lexicon('si_msg_trusted_err'),
-            'sitoken' => $token['sitoken'],
             'sitrusted' => '0',
             'sijsconfigpath' => $jsConfigPath,
             'sipowchallenge' => $powChallenge,
             'sibehaviorkey' => $behaviorKey,
-        ];
+        ]);
         $sessionManager->set(array_merge($token, [
             'sendingLimits' => [],
             'powChallenge' => $powChallenge,
