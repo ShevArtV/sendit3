@@ -19,10 +19,7 @@ if ($rp) {
         if (Identification::loginWithoutPass($userdata['username'], $modx, $userdata['extended']['autologin'])
             && $userdata['extended']['autologin']['afterLoginRedirectId']
         ) {
-            $url = $userdata['extended']['autologin']['afterLoginRedirectId'];
-            if ((int)$url > 0) {
-                $url = $modx->makeUrl($userdata['extended']['autologin']['afterLoginRedirectId']);
-            }
+            $url = \SendIt\Http\Redirect::url($modx, $userdata['extended']['autologin']['afterLoginRedirectId']);
             if ($url) {
                 $modx->sendRedirect($url);
             }

@@ -1,3 +1,54 @@
+3.2.0-pl
+==============
+Перенос возможностей линии MODX 2 (2.8.2–2.11.0), кроме кабинета покупателя miniShop2
+(он выйдет отдельной версией под MiniShop3).
+
+- Логирование через mxLogger (единственный приёмник): класс SendIt\Log\Logger. Настройки
+  si_debug (включено из коробки) и si_log_level (debug, info, warning, error; по умолчанию
+  error). Тэги sendit и forms плюс этапные auth, preset, session. Если mxLogger не установлен,
+  в журнал MODX один раз пишется предупреждение, дальше тишина. Прямые вызовы modX::log()
+  (пресеты, таблица сессий, вход без пароля) переведены в логгер.
+- Вход и регистрация по одноразовому коду:
+  - сниппет siSendCode — выпуск и отправка кода, codeMode login (только существующему
+    пользователю), register (только новому) или пусто;
+  - валидатор siCheckCode — проверка кода без погашения;
+  - хук siCodeIdentification (method login или register) — проверяет и гасит код, входит
+    или регистрирует;
+  - пресеты code_send, code_send_register, code_auth, code_register, пример формы
+    siExampleCodeAuthForm;
+  - коды хранятся хэшем в si_sessions под ключом получателя: длина codeLength (4..10), срок
+    codeTtl, задержка повтора codeResendDelay, попытки codeAttempts, лимит в час
+    codeHourlyLimit — параметры пресета;
+  - события siOnBeforeSendCode (можно подменить код или отменить отправку через
+    returnedValues code / error) и siOnCodeLogin (method, user, recipient).
+- Доставка кода — интерфейс SendIt\Auth\CodeSenderInterface. Класс задаётся настройкой
+  si_code_sender или параметром codeSender (полное имя класса), файл — si_code_sender_path
+  или codeSenderPath, если класс не грузится автозагрузчиком.
+- Отправщик кода на почту из коробки: si_code_sender = siEmailCodeSender. Ввели email — письмо
+  уходит на него, ввели телефон или логин — на email найденного пользователя. Тема —
+  si_code_email_subject (параметр codeEmailSubject), чанк — si_code_email_tpl (параметр
+  codeEmailTpl), по умолчанию новый чанк siCodeEmail.
+- Вход одной формой: пресеты login (хук siLogin) и login_send (запрос кода). Поле login —
+  email, телефон или логин, поле password — пароль или одноразовый код; что ввели, решает
+  настройка si_auth_secret_mode (auto, code, password, both) или параметр secretMode.
+- Поиск пользователя по нескольким полям: si_auth_fields (по умолчанию
+  email,phone,mobilephone,username), si_auth_field_match (typed или all), si_auth_multiple
+  (deny — несколько совпадений означают отказ и запись warning в лог; first — первый по
+  порядку). Параметры пресета authFields, authFieldMatch, authMultiple важнее. Телефон
+  сравнивается цифрами, 7 и 8 в начале равнозначны — и в пресете auth тоже.
+- Настройка si_auth_hide_user (по умолчанию Да): сообщения не раскрывают, есть ли
+  пользователь. Запрос кода на неизвестный логин отвечает «Код отправлен» без отправки,
+  ошибки входа — одним текстом «Неверный логин, пароль или код.».
+  Внимание: меняет тексты ошибок пресета auth для неизвестного логина и неверного пароля;
+  прежние сообщения возвращает si_auth_hide_user = Нет (или параметр пресета authHideUser).
+- redirectTo = cabinet — переход на страницу из новой настройки si_cabinet_page_id
+  (по умолчанию 0 — без перехода); то же значение понимает afterLoginRedirectId у активации
+  и сброса пароля. Параметр reloadPage = 1 в любом пресете перезагружает страницу после
+  успеха, если адреса перехода нет.
+- Identification: новые методы authenticate() и статический hideUser(); getUsername()
+  ищет через UserFinder, сигнатуры прежние.
+- Пресеты sendcode, checkcode, sms_auth, sms_register и CodeGenerator работают как прежде.
+
 3.1.10-pl
 ==============
 - Отправка всегда заканчивается событием si:send:finish — ровно одним на каждый si:send:before.

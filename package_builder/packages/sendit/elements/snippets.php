@@ -41,4 +41,20 @@ return [
         'description' => 'Validator: returns error if user IS found',
         'content' => 'file:elements/snippets/validators/validator.userexists.php',
     ],
+    'siSendCode' => [
+        'description' => 'Issues and sends a one-time login code (preset snippet)',
+        'content' => 'file:elements/snippets/snippet.sendcode.php',
+    ],
+    'siCheckCode' => [
+        'description' => 'Validator: checks the one-time code without consuming it',
+        'content' => 'file:elements/snippets/validators/validator.checkcode.php',
+    ],
+    'siCodeIdentification' => [
+        'description' => 'Hook: login or registration by one-time code (method login|register)',
+        'content' => 'file:elements/snippets/hooks/hook.codeidentification.php',
+    ],
+    'siLogin' => [
+        'description' => 'Hook: single-form login by email, phone or username with a code or password',
+        'content' => 'file:elements/snippets/hooks/hook.login.php',
+    ],
 ];

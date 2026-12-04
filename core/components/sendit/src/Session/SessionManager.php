@@ -6,6 +6,7 @@
 
 namespace SendIt\Session;
 
+use SendIt\Log\Logger;
 use SendIt\Util\FileSystem;
 
 class SessionManager
@@ -49,7 +50,7 @@ class SessionManager
         }
 
         if (!$session) {
-            $this->modx->log(\modX::LOG_LEVEL_ERROR, 'Table si_sessions not found');
+            (new Logger($this->modx))->write('Таблица si_sessions не найдена', [], 'error', 'session');
             return;
         }
 

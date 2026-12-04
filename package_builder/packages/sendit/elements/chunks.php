@@ -40,4 +40,10 @@ return [
     'siPageListWrapper' => [
         'content' => 'file:elements/chunks/pagination/pagelistwrapper.tpl',
     ],
+    'siCodeEmail' => [
+        'content' => 'file:elements/chunks/emails/codeEmail.tpl',
+    ],
+    'siExampleCodeAuthForm' => [
+        'content' => 'file:elements/chunks/forms/exampleCodeAuthForm.tpl',
+    ],
 ];

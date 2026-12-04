@@ -96,4 +96,64 @@ return [
         'xtype' => 'textfield',
         'area' => 'security',
     ],
+    'si_debug' => [
+        'value' => '1',
+        'xtype' => 'combo-boolean',
+        'area' => 'logging',
+    ],
+    'si_log_level' => [
+        'value' => 'error',
+        'xtype' => 'textfield',
+        'area' => 'logging',
+    ],
+    'si_auth_fields' => [
+        'value' => 'email,phone,mobilephone,username',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_auth_field_match' => [
+        'value' => 'typed',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_auth_multiple' => [
+        'value' => 'deny',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_auth_secret_mode' => [
+        'value' => 'auto',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_auth_hide_user' => [
+        'value' => '1',
+        'xtype' => 'combo-boolean',
+        'area' => 'auth',
+    ],
+    'si_code_sender' => [
+        'value' => '',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_code_sender_path' => [
+        'value' => '',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_code_email_subject' => [
+        'value' => '',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_code_email_tpl' => [
+        'value' => 'siCodeEmail',
+        'xtype' => 'textfield',
+        'area' => 'auth',
+    ],
+    'si_cabinet_page_id' => [
+        'value' => '0',
+        'xtype' => 'numberfield',
+        'area' => 'auth',
+    ],
 ];

@@ -6,6 +6,7 @@
 
 namespace SendIt\Form;
 
+use SendIt\Http\Redirect;
 use SendIt\Http\Response;
 use SendIt\Session\SessionManager;
 
@@ -146,9 +147,9 @@ class FormProcessor
         }
 
         $data['redirectTimeout'] = $params['redirectTimeout'] ?? 2000;
-        $data['redirectUrl'] = $params['redirectTo'] ?? '';
-        if (!empty($params['redirectTo']) && (int)$params['redirectTo']) {
-            $data['redirectUrl'] = $this->modx->makeUrl($params['redirectTo'], '', '', 'full');
+        $data['redirectUrl'] = Redirect::url($this->modx, $params['redirectTo'] ?? '');
+        if (!$data['redirectUrl'] && !empty($params['reloadPage'])) {
+            $data['redirectUrl'] = $_SERVER['HTTP_REFERER'] ?? '';
         }
 
         return [

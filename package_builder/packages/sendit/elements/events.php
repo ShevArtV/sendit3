@@ -2,4 +2,6 @@
 
 return [
     'siOnSanitizeFileName',
+    'siOnBeforeSendCode',
+    'siOnCodeLogin',
 ];

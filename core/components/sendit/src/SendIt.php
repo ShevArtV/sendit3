@@ -11,6 +11,7 @@ use SendIt\Config\PresetManager;
 use SendIt\Form\FormProcessor;
 use SendIt\Form\ValidationManager;
 use SendIt\Http\Response;
+use SendIt\Log\Logger;
 use SendIt\Session\SessionManager;
 use SendIt\Pagination\PaginationHandler;
 use SendIt\Upload\FileUploader;
@@ -96,7 +97,7 @@ class SendIt
         $this->presets = $this->presetManager->loadPresets();
 
         if (empty($this->presets)) {
-            $this->modx->log(\modX::LOG_LEVEL_ERROR, 'Путь к пресетам не задан или задан не корректно!');
+            (new Logger($this->modx))->write('Путь к пресетам не задан или задан не корректно', ['path' => $this->pathToPresets], 'error', 'preset');
         }
 
         $filePreset = $this->presets[$this->presetKey][$this->presetName] ?? [];
