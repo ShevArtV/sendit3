@@ -12,6 +12,7 @@ use SendIt\Form\FormProcessor;
 use SendIt\Form\ValidationManager;
 use SendIt\Http\Response;
 use SendIt\Log\Logger;
+use SendIt\Security\Protection;
 use SendIt\Session\SessionManager;
 use SendIt\Pagination\PaginationHandler;
 use SendIt\Upload\FileUploader;
@@ -230,19 +231,39 @@ class SendIt
                     $sessionPresets[$presetName] ?? [],
                     $this->presets
                 );
-                $hasPow = !empty($merged['usePoW']);
-                $hasSign = !empty($merged['useBehaviorSign']);
-                if ($hasPow || $hasSign) {
-                    $protectionMap[$presetName] = [
-                        'pow' => $hasPow,
-                        'sign' => $hasSign,
-                        'powDifficulty' => (int)($merged['powDifficulty'] ?? 18),
-                    ];
+                $protection = Protection::fromParams($merged);
+                if ($protection['pow'] || $protection['sign']) {
+                    $protectionMap[$presetName] = $protection;
                 }
             }
         }
 
         return $protectionMap;
+    }
+
+    /**
+     * Защита пресета с учётом параметров, сохранённых в сессии сниппетом renderForm.
+     *
+     * @return array{pow: bool, sign: bool, powDifficulty: int}
+     */
+    public function getProtection(string $presetName): array
+    {
+        return Protection::fromParams($this->presetManager->resolvePreset(
+            $this->presets[$this->presetKey][$presetName] ?? [],
+            $this->session['presets'][$presetName] ?? [],
+            $this->presets
+        ));
+    }
+
+    private function protectionError(string $lexiconKey, string $reason): array
+    {
+        (new Logger($this->modx))->write(
+            'Антибот-проверка не пройдена: ' . $reason,
+            ['preset' => $this->presetName, 'form' => $this->formName],
+            'warning',
+            'protection'
+        );
+        return $this->error($lexiconKey);
     }
 
     /**
@@ -332,7 +353,7 @@ class SendIt
         $difficulty = (int)($this->params['powDifficulty'] ?? 18);
 
         if (!$nonce || !$challenge) {
-            return $this->error('si_msg_pow_err');
+            return $this->protectionError('si_msg_pow_err', $nonce ? 'нет PoW-задачи в сессии' : 'браузер не прислал решение PoW');
         }
 
         $challengeBytes = hex2bin($challenge);
@@ -353,7 +374,7 @@ class SendIt
         }
 
         if ($zeroBits < $difficulty) {
-            return $this->error('si_msg_pow_err');
+            return $this->protectionError('si_msg_pow_err', "решение PoW неверно ($zeroBits из $difficulty бит)");
         }
 
         $newChallenge = bin2hex(random_bytes(16));
@@ -372,12 +393,12 @@ class SendIt
         $key = $this->session['behaviorKey'] ?? '';
 
         if (!$signature || !$key) {
-            return $this->error('si_msg_behavior_err');
+            return $this->protectionError('si_msg_behavior_err', $signature ? 'нет ключа подписи в сессии' : 'браузер не прислал подпись поведения');
         }
 
         $raw = hex2bin($signature);
         if ($raw === false || strlen($raw) < 28) {
-            return $this->error('si_msg_behavior_err');
+            return $this->protectionError('si_msg_behavior_err', 'подпись поведения повреждена');
         }
 
         $iv = substr($raw, 0, 12);
@@ -387,36 +408,36 @@ class SendIt
 
         $decrypted = openssl_decrypt($ciphertext, 'aes-128-gcm', $keyBin, OPENSSL_RAW_DATA, $iv, $tag);
         if ($decrypted === false) {
-            return $this->error('si_msg_behavior_err');
+            return $this->protectionError('si_msg_behavior_err', 'подпись поведения не расшифровывается ключом сессии');
         }
 
         $data = json_decode($decrypted, true);
         if (!is_array($data)) {
-            return $this->error('si_msg_behavior_err');
+            return $this->protectionError('si_msg_behavior_err', 'подпись поведения не содержит данных');
         }
 
         if (!empty($data['isBot'])) {
-            return $this->error('si_msg_trusted_err');
+            return $this->protectionError('si_msg_trusted_err', 'анализ поведения: бот');
         }
 
         $maxScore = (int)($this->params['maxBotScore'] ?? 50);
         if (isset($data['score']) && (int)$data['score'] > $maxScore) {
-            return $this->error('si_msg_trusted_err');
+            return $this->protectionError('si_msg_trusted_err', "анализ поведения: {$data['score']} баллов при пороге $maxScore");
         }
 
         $sessionChallenge = $originalPowChallenge ?: ($this->session['powChallenge'] ?? '');
         if (!empty($sessionChallenge) && (!isset($data['powChallenge']) || $data['powChallenge'] !== $sessionChallenge)) {
-            return $this->error('si_msg_behavior_err');
+            return $this->protectionError('si_msg_behavior_err', 'подпись выдана для другой PoW-задачи');
         }
 
         $minFillTime = (int)($this->params['minFillTime'] ?? 3) * 1000;
         $formFillTimes = $data['formFillTimes'] ?? [];
         if (!empty($this->formName) && isset($formFillTimes[$this->formName])) {
             if ((int)$formFillTimes[$this->formName] < $minFillTime) {
-                return $this->error('si_msg_behavior_err');
+                return $this->protectionError('si_msg_behavior_err', "форма заполнена за {$formFillTimes[$this->formName]} мс при минимуме $minFillTime мс");
             }
         } elseif (!empty($this->formName) && empty($formFillTimes[$this->formName])) {
-            return $this->error('si_msg_behavior_err');
+            return $this->protectionError('si_msg_behavior_err', 'нет времени заполнения формы');
         }
 
         $newKey = bin2hex(random_bytes(16));
