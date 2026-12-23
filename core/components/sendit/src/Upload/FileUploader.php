@@ -16,6 +16,8 @@ class FileUploader
     private SessionManager $sessionManager;
     private FileName $fileName;
     private int $roundPrecision;
+    /** Потолок суммарного объёма загрузок на сессию, байт (0 — без лимита). */
+    private int $maxSessionUpload;
 
     /**
      * @param \modX $modx
@@ -29,6 +31,7 @@ class FileUploader
         $this->sessionManager = $sessionManager;
         $this->fileName = new FileName($modx);
         $this->roundPrecision = (int)$modx->getOption('si_precision', '', 2);
+        $this->maxSessionUpload = max(0, (int)$modx->getOption('si_max_session_upload_mb', '', 100)) * 1024 * 1024;
     }
 
     /**
@@ -56,6 +59,20 @@ class FileUploader
 
         if ($uploaddir === '') {
             return $this->response->error('si_msg_file_remove_session_err', [], ['filename' => '']);
+        }
+
+        // Потолок суммарного объёма на сессию: уже принятые файлы + заявленные к загрузке.
+        if ($this->maxSessionUpload > 0) {
+            $sessionTotal = 0;
+            foreach ($session['uploadFiles'] ?? [] as $existing) {
+                $sessionTotal += (int)($existing['size'] ?? 0);
+            }
+            $incomingTotal = array_sum(array_map('intval', (array)$filesData));
+            if ($sessionTotal + $incomingTotal > $this->maxSessionUpload) {
+                return $this->response->error('si_msg_files_total_err', [
+                    'errors' => ['size' => $this->modx->lexicon('si_msg_files_total_err')],
+                ]);
+            }
         }
 
         $allowExt = !empty($params['allowExt'])
@@ -217,8 +234,16 @@ class FileUploader
             return $this->response->error('si_msg_file_name_err', [], ['filename' => $displayName]);
         }
 
+        // Потолок суммарного объёма на сессию по фактически записанным байтам.
+        if ($this->maxSessionUpload > 0) {
+            $sessionBytes = array_sum(array_map('intval', (array)($session['uploadedSize'] ?? [])));
+            if ($sessionBytes + strlen($content) > $this->maxSessionUpload) {
+                return $this->response->error('si_msg_files_total_err', [], ['filename' => $displayName]);
+            }
+        }
+
         if (!is_dir($uploaddir)) {
-            mkdir($uploaddir, 0777, true);
+            mkdir($uploaddir, 0755, true);
         }
 
         $baseUploadUrl = str_replace($basePath, '', $config['uploaddir']);
@@ -247,7 +272,7 @@ class FileUploader
         $chunkPath = $dir . $chunkName;
 
         if (!is_dir($dir)) {
-            mkdir($dir, 0777, true);
+            mkdir($dir, 0755, true);
         }
 
         if (!file_exists($chunkPath) || filesize($chunkPath) < strlen($content)) {

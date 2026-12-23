@@ -30,10 +30,30 @@ class CodeGenerator
         $result = '';
         $max = count($chars) - 1;
         for ($i = 0; $i < $length; $i++) {
-            $result .= $chars[mt_rand(0, $max)];
+            $result .= $chars[random_int(0, $max)];
         }
 
         return $result;
+    }
+
+    /**
+     * Криптослучайный одноразовый секрет для ссылок восстановления/активации (URL-safe).
+     * @param int $bytes
+     * @return string
+     */
+    public static function secret(int $bytes = 32): string
+    {
+        return self::base64urlEncode(random_bytes(max(16, $bytes)));
+    }
+
+    /**
+     * Хеш секрета для хранения в профиле: в БД не лежит сам секрет, только его SHA-256.
+     * @param string $secret
+     * @return string
+     */
+    public static function hashSecret(string $secret): string
+    {
+        return hash('sha256', $secret);
     }
 
     /**

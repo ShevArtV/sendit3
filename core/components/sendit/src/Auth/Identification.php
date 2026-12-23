@@ -57,63 +57,49 @@ class Identification
         $activation = $this->config['activation'] ?? false;
         $moderate = $this->config['moderate'] ?? false;
         $activationResourceId = $this->config['activationResourceId'] ?? $this->modx->getOption('site_start', '', 1);
-        $userGroupsField = $this->config['usergroupsField'] ?? '';
-        $defaultUserGroups = explode(',', $this->config['usergroups'] ?? '');
 
         $this->modx->user = $this->modx->getObject(\MODX\Revolution\modUser::class, 1);
 
-        $userGroups = !empty($userGroupsField) && array_key_exists($userGroupsField, $this->values)
-            ? $this->values[$userGroupsField]
-            : $defaultUserGroups;
+        $groups = $this->resolveRegisterGroups();
 
-        if (is_string($userGroups)) {
-            $userGroups = explode(',', $userGroups);
-        }
-
-        if (!empty($userGroups)) {
-            foreach ($userGroups as $k => $group) {
-                $group = explode(':', $group);
-                $this->values['groups'][] = [
-                    'usergroup' => $group[0],
-                    'role' => $group[1] ?? 1,
-                    'rank' => $group[2] ?? $k,
-                ];
-            }
-        }
-
-        if (empty($this->values[$passwordField])) {
+        $generated = empty($this->values[$passwordField]);
+        if ($generated) {
             $this->values[$passwordField] = CodeGenerator::generate($this->modx, 'pass', 10);
         }
+        $password = (string)$this->values[$passwordField];
 
-        $this->values['passwordgenmethod'] = 'none';
-        $this->values['specifiedpassword'] = $this->values[$passwordField];
-        $this->hook->setValue('password', $this->values[$passwordField]);
-        $this->hook->setValue('username', $this->values[$usernameField]);
-        $this->values['confirmpassword'] = $this->values[$passwordField];
-        $this->values['passwordnotifymethod'] = 's';
+        // в процессор уходят только разрешённые поля профиля; права, статус, группы и extended
+        // задаёт сервер, из формы они не принимаются
+        $values = self::allowedValues($this->values, $this->config['registerFields'] ?? '');
+        $values['username'] = $this->values[$usernameField];
+        $values['email'] = $this->values['email'];
+        $values[$passwordField] = $password;
+        $values['password'] = $password;
+        $values['specifiedpassword'] = $password;
+        $values['confirmpassword'] = $password;
+        $values['passwordgenmethod'] = 'none';
+        $values['passwordnotifymethod'] = 's';
+        $values['extended'] = $this->buildRegisterExtended();
 
+        if ($groups) {
+            $values['groups'] = $groups;
+        }
         if (!$activation) {
-            $this->values['active'] = 1;
+            $values['active'] = 1;
         }
-
         if ($moderate) {
-            $this->values['blocked'] = 1;
+            $values['blocked'] = 1;
         }
 
-        $extended = !empty($this->values['extended']) ? str_replace('&quot;', '"', $this->values['extended']) : '';
-        $extended = $extended ? json_decode($extended, true) : [];
-
-        if ($this->config['autoLogin']) {
-            $extended['autologin'] = [
-                'rememberme' => $this->config['rememberme'] ?? 1,
-                'authenticateContexts' => $this->config['authenticateContexts'] ?? 'web',
-                'afterLoginRedirectId' => $this->config['afterLoginRedirectId'] ?? '',
-            ];
+        // пароль, заданный пользователем, не оставляем в полях формы
+        $this->stripSecretFields();
+        if ($generated) {
+            // пароль придумал сайт: пользователь узнает его только из письма
+            $this->hook->setValue('password', $password);
         }
+        $this->hook->setValue('username', $this->values[$usernameField]);
 
-        $this->values['extended'] = $extended;
-
-        $response = $this->modx->runProcessor('Security/User/Create', $this->values);
+        $response = $this->modx->runProcessor('Security/User/Create', $values);
 
         if ($errors = $response->getFieldErrors()) {
             foreach ($errors as $error) {
@@ -135,6 +121,8 @@ class Identification
             $confirmUrl = $this->getConfirmUrl((int)$activationResourceId);
             $this->hook->setValue('confirmUrl', $confirmUrl);
         }
+
+        $this->keepOutOfSavedForm(['password', 'confirmUrl']);
 
         if ($this->config['autoLogin'] == true && !$activation && !$moderate) {
             return $this->login();
@@ -166,6 +154,12 @@ class Identification
         if (!$user) {
             (new Logger($modx))->write('Пользователь не существует, не активирован или заблокирован', ['username' => $username], 'warning', 'auth');
             return false;
+        }
+
+        // Новый идентификатор сессии при входе без пароля — чтобы заранее зафиксированный
+        // гостевой session_id не стал идентификатором уже вошедшего пользователя.
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_regenerate_id(true);
         }
 
         $session_id = session_id();
@@ -287,10 +281,29 @@ class Identification
         return $stmt->fetchAll(\PDO::FETCH_COLUMN);
     }
 
-    /** Служебные поля modUser/modUserProfile: из формы пишутся, только если названы в updateFields. */
-    private const SYSTEM_FIELDS = [
+    /**
+     * Служебные поля modUser/modUserProfile, которые форма не задаёт НИКОГДА — даже будучи
+     * перечисленными в updateFields/registerFields. Права, статус, групповое членство и
+     * идентификаторы задаёт только сервер из доверенного конфига пресета.
+     */
+    private const PROTECTED_FIELDS = [
         'id', 'internalKey', 'sudo', 'primary_group', 'class_key', 'hash_class', 'salt', 'cachepwd',
         'remote_key', 'remote_data', 'session_stale', 'sessionid', 'createdon',
+        'active', 'blocked', 'blockeduntil', 'groups', 'context_key',
+    ];
+
+    /**
+     * Служебные ключи extended: из формы не принимаются, их выставляет только сервер
+     * (автовход, срок активации, одноразовый секрет восстановления).
+     */
+    private const PROTECTED_EXTENDED = [
+        'autologin', 'authenticateContexts', 'activate_before', 'activate_pass_before',
+        'temp_password', 'reset_token', 'reset_before', 'activate_token',
+    ];
+
+    /** Поля пароля, которые нельзя оставлять в наборе полей формы (FormItSaveForm, письма, чанки). */
+    private const SECRET_FORM_FIELDS = [
+        'password', 'password_confirm', 'confirmpassword', 'specifiedpassword', 'passwordconfirm',
     ];
 
     /**
@@ -323,14 +336,20 @@ class Identification
         $profile = $user->getOne('Profile');
         $profileData = $profile->toArray();
         if (array_key_exists('extended', $values)) {
-            $extended = !empty($values['extended']) ? str_replace('&quot;', '"', $values['extended']) : '';
-            $extended = $extended ? json_decode($extended, true) : [];
-            $values['extended'] = array_merge($profileData['extended'] ?? [], (array)$extended);
+            // служебные ключи extended из формы не принимаем — их задаёт только сервер
+            $extended = self::stripServiceExtended($this->decodeExtended($values['extended']));
+            $values['extended'] = array_merge($profileData['extended'] ?? [], $extended);
         }
         // пароль сменили вручную — гасим ещё живую ссылку восстановления, иначе она откатит пароль
         if (!empty($values['password'])) {
             $values['extended'] = $values['extended'] ?? ($profileData['extended'] ?? []);
-            unset($values['extended']['activate_pass_before'], $values['extended']['temp_password']);
+            unset(
+                $values['extended']['activate_pass_before'],
+                $values['extended']['temp_password'],
+                $values['extended']['reset_token'],
+                $values['extended']['reset_before']
+            );
+            $this->stripSecretFields();
         }
         if (array_key_exists('dob', $values)) {
             $values['dob'] = !empty($values['dob']) ? strtotime($values['dob']) : $profile->get('dob');
@@ -361,18 +380,172 @@ class Identification
     }
 
     /**
-     * Значения формы, разрешённые к записи в modUser/modUserProfile: uid не пишется никогда.
+     * Значения формы, разрешённые к записи в modUser/modUserProfile. Пустой список полей —
+     * все поля формы; непустой — только названные. Служебные поля (PROTECTED_FIELDS) и uid
+     * вычёркиваются ВСЕГДА, даже если перечислены в списке.
      * @param array $values
-     * @param mixed $fields список через запятую; пусто — все значения, кроме SYSTEM_FIELDS
+     * @param mixed $fields список через запятую; пусто — все значения, кроме служебных
      * @return array
      */
     public static function allowedValues(array $values, mixed $fields): array
     {
         unset($values['uid']);
         $fields = array_values(array_filter(array_map('trim', explode(',', (string)$fields)), 'strlen'));
-        return $fields
-            ? array_intersect_key($values, array_flip($fields))
-            : array_diff_key($values, array_flip(self::SYSTEM_FIELDS));
+        $allowed = $fields ? array_intersect_key($values, array_flip($fields)) : $values;
+        return array_diff_key($allowed, array_flip(self::PROTECTED_FIELDS));
+    }
+
+    /**
+     * Группы при регистрации: из доверенного `usergroups` пресета, либо — если задан
+     * `usergroupsField` — из названного поля формы, но только значения, явно перечисленные
+     * в `allowedUsergroups` пресета. Список разрешённых пуст → группу из формы не принимаем.
+     * @return array
+     */
+    private function resolveRegisterGroups(): array
+    {
+        // Доверенные группы пресета — с ролью и рангом из его же конфига.
+        $trusted = $this->parseGroupMap($this->config['usergroups'] ?? '');
+        $field = $this->config['usergroupsField'] ?? '';
+
+        if ($field !== '' && array_key_exists($field, $this->values)) {
+            // Из формы берём ТОЛЬКО выбор имени группы; роль и ранг — из записи allowedUsergroups,
+            // а не из присланной строки. Имя не в белом списке — отбрасываем.
+            $allowed = $this->parseGroupMap($this->config['allowedUsergroups'] ?? '');
+            $raw = $this->values[$field];
+            $raw = is_array($raw) ? $raw : $this->splitList((string)$raw);
+            $selected = [];
+            foreach ($raw as $item) {
+                $name = trim(explode(':', (string)$item)[0]);
+                if ($name !== '' && isset($allowed[$name])) {
+                    $selected[$name] = $allowed[$name];
+                }
+            }
+            // Ничего из формы не прошло (список пуст или совпадений нет) — доверенные группы пресета.
+            $source = $selected ?: $trusted;
+        } else {
+            $source = $trusted;
+        }
+
+        return array_values($source);
+    }
+
+    /**
+     * Карта групп из строки конфига пресета: «имя[:роль[:ранг]]» через запятую.
+     * Роль/ранг берутся только отсюда (из доверенного конфига), не из формы.
+     * @param mixed $list
+     * @return array<string,array{usergroup:string,role:int|string,rank:int|string}>
+     */
+    private function parseGroupMap(mixed $list): array
+    {
+        $map = [];
+        foreach ($this->splitList($list) as $k => $item) {
+            $parts = explode(':', (string)$item);
+            $name = trim($parts[0]);
+            if ($name === '') {
+                continue;
+            }
+            $map[$name] = [
+                'usergroup' => $name,
+                'role' => (isset($parts[1]) && $parts[1] !== '') ? $parts[1] : 1,
+                'rank' => (isset($parts[2]) && $parts[2] !== '') ? $parts[2] : $k,
+            ];
+        }
+        return $map;
+    }
+
+    /**
+     * extended для регистрации: пользовательские ключи формы сохраняем, служебные выкидываем,
+     * автовход добавляет только сервер по autoLogin пресета.
+     * @return array
+     */
+    private function buildRegisterExtended(): array
+    {
+        $extended = self::stripServiceExtended($this->decodeExtended($this->values['extended'] ?? ''));
+        if (!empty($this->config['autoLogin'])) {
+            $extended['autologin'] = [
+                'rememberme' => $this->config['rememberme'] ?? 1,
+                'authenticateContexts' => $this->config['authenticateContexts'] ?? 'web',
+                'afterLoginRedirectId' => $this->config['afterLoginRedirectId'] ?? '',
+            ];
+        }
+        return $extended;
+    }
+
+    /**
+     * @param mixed $raw
+     * @return array
+     */
+    private function decodeExtended(mixed $raw): array
+    {
+        if (is_array($raw)) {
+            return $raw;
+        }
+        $raw = !empty($raw) ? str_replace('&quot;', '"', (string)$raw) : '';
+        $decoded = $raw ? json_decode($raw, true) : [];
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * @param array $extended
+     * @return array
+     */
+    public static function stripServiceExtended(array $extended): array
+    {
+        return array_diff_key($extended, array_flip(self::PROTECTED_EXTENDED));
+    }
+
+    /**
+     * Исключает служебные значения письма из данных, которые сохраняет FormItSaveForm.
+     * @param string[] $names
+     * @return void
+     */
+    private function keepOutOfSavedForm(array $names): void
+    {
+        if (!isset($this->hook->formit->config) || !is_array($this->hook->formit->config)) {
+            return;
+        }
+        $config = &$this->hook->formit->config;
+        $fields = !empty($config['formFields'])
+            ? array_map('trim', explode(',', (string)$config['formFields']))
+            : array_keys((array)$this->hook->fields);
+        $config['formFields'] = implode(',', array_diff($fields, $names));
+    }
+
+    /**
+     * Новый пароль для ссылки сброса. Вычисляется из секрета ссылки и нигде не хранится.
+     * @param string $secret
+     * @param \modX $modx
+     * @return string
+     */
+    private static function passwordFromSecret(string $secret, \modX $modx): string
+    {
+        $length = min(40, max(12, (int)$modx->getOption('password_min_length', null, 8)));
+        return substr(strtr(base64_encode(hash('sha256', 'password|' . $secret, true)), '+/=', 'xyz'), 0, $length);
+    }
+
+    /**
+     * Убирает пароль из общего набора полей формы: FormItSaveForm, письма и чанки его не увидят,
+     * даже со старым пресетом/чанком сайта (при штатном порядке хуков auth → save).
+     * @return void
+     */
+    private function stripSecretFields(): void
+    {
+        if (!isset($this->hook->fields) || !is_array($this->hook->fields)) {
+            return;
+        }
+        $passwordField = !empty($this->config['passwordField']) ? $this->config['passwordField'] : 'password';
+        foreach (array_merge(self::SECRET_FORM_FIELDS, [$passwordField]) as $f) {
+            unset($this->hook->fields[$f]);
+        }
+    }
+
+    /**
+     * @param mixed $list
+     * @return array
+     */
+    private function splitList(mixed $list): array
+    {
+        return array_values(array_filter(array_map('trim', explode(',', (string)$list)), 'strlen'));
     }
 
     /**
@@ -408,18 +581,18 @@ class Identification
 
         $activationResourceId = $this->config['activationResourceId']
             ?? $this->modx->getOption('site_start', '', 1);
-        $user = $this->modx->getObject(\MODX\Revolution\modUser::class, ['username' => $username]);
+        $user = is_string($username) && $username !== ''
+            ? $this->modx->getObject(\MODX\Revolution\modUser::class, ['username' => $username])
+            : null;
 
-        if ($user) {
-            $profile = $user->getOne('Profile');
-            if (!$profile->get('email')) {
-                $this->hook->addError($this->config['errorFieldName'], $this->modx->lexicon('si_msg_no_email_err'));
-                return false;
-            }
-
-            $extended = $profile->get('extended');
-            $extended['activate_pass_before'] = time() + ($this->config['activationUrlTime'] ?: 60 * 60 * 3);
-            $extended['temp_password'] = CodeGenerator::generate($this->modx);
+        // Ответ одинаков при любом исходе: существование учётки и наличие email не раскрываем.
+        if ($user && ($profile = $user->getOne('Profile')) && $profile->get('email')) {
+            $secret = CodeGenerator::secret();
+            $extended = (array)$profile->get('extended');
+            $extended['reset_token'] = CodeGenerator::hashSecret($secret);
+            $extended['reset_before'] = time() + ($this->config['activationUrlTime'] ?: 60 * 60 * 3);
+            // устаревший открытый временный пароль больше не используем
+            unset($extended['temp_password'], $extended['activate_pass_before']);
 
             if ($this->config['autoLogin']) {
                 $extended['autologin'] = [
@@ -435,13 +608,14 @@ class Identification
             $confirmUrl = $this->modx->makeUrl(
                 $activationResourceId,
                 '',
-                'rp=' . CodeGenerator::base64urlEncode($user->get('username')),
+                'rp=' . CodeGenerator::base64urlEncode($user->get('username')) . '&rt=' . $secret,
                 'full'
             );
 
-            $this->hook->setValue('password', $extended['temp_password']);
             $this->hook->setValue('email', $profile->get('email'));
             $this->hook->setValue('confirmUrl', $confirmUrl);
+            $this->hook->setValue('password', self::passwordFromSecret($secret, $this->modx));
+            $this->keepOutOfSavedForm(['password', 'confirmUrl']);
         }
 
         return true;
@@ -454,12 +628,14 @@ class Identification
     public function getConfirmUrl(int $activationResourceId): string
     {
         $profile = $this->modx->user->getOne('Profile');
-        $extended = $profile->get('extended');
+        $extended = (array)$profile->get('extended');
+        $secret = CodeGenerator::secret();
         $extended['activate_before'] = time() + ($this->config['activationUrlTime'] ?? 60 * 60 * 3);
+        $extended['activate_token'] = CodeGenerator::hashSecret($secret);
         $profile->set('extended', $extended);
         $profile->save();
 
-        $args = 'lu=' . CodeGenerator::base64urlEncode($this->modx->user->get('username'));
+        $args = 'lu=' . CodeGenerator::base64urlEncode($this->modx->user->get('username')) . '&lt=' . $secret;
 
         return $this->modx->makeUrl($activationResourceId, '', $args, 'full');
     }
@@ -470,7 +646,7 @@ class Identification
      * @param string $toPls
      * @return array
      */
-    public static function activateUser(string $username, \modX $modx, string $toPls = ''): array
+    public static function activateUser(string $username, \modX $modx, string $toPls = '', string $secret = ''): array
     {
         $userData = [];
         $user = $modx->getObject(\MODX\Revolution\modUser::class, ['username' => $username]);
@@ -480,22 +656,30 @@ class Identification
         }
 
         $profile = $user->getOne('Profile');
-        $extended = $profile->get('extended');
+        $extended = (array)$profile->get('extended');
+
+        // Ни одно действие (удаление неактивной учётки, активация, автовход) без валидного секрета.
+        if (!self::secretValid($secret, $extended['activate_token'] ?? '')) {
+            return $userData;
+        }
 
         if (!$user->get('active') && ($extended['activate_before'] ?? 0) - time() <= 0) {
             $user->remove();
             return $userData;
         }
 
+        // срок ссылки истёк — ни активации, ни автовхода
+        if (($extended['activate_before'] ?? 0) - time() <= 0) {
+            return $userData;
+        }
+
         $userData = array_merge($profile->toArray(), $user->toArray());
 
-        if (($extended['activate_before'] ?? 0) - time() > 0) {
-            $user->set('active', 1);
-            $user->save();
-            unset($extended['activate_before']);
-            $profile->set('extended', $extended);
-            $profile->save();
-        }
+        $user->set('active', 1);
+        $user->save();
+        unset($extended['activate_before'], $extended['activate_token']);
+        $profile->set('extended', $extended);
+        $profile->save();
 
         $modx->invokeEvent('OnUserActivate', [
             'user' => $user,
@@ -504,7 +688,7 @@ class Identification
         ]);
 
         if ($toPls && $userData) {
-            $modx->setPlaceholder($toPls, $userData);
+            $modx->setPlaceholders($userData, $toPls);
         }
 
         return $userData;
@@ -516,7 +700,7 @@ class Identification
      * @param string $toPls
      * @return array
      */
-    public static function resetPassword(string $username, \modX $modx, string $toPls = ''): array
+    public static function resetPassword(string $username, \modX $modx, string $toPls = '', string $secret = ''): array
     {
         $user = $modx->getObject(\MODX\Revolution\modUser::class, ['username' => $username]);
         if (!$user) {
@@ -524,39 +708,57 @@ class Identification
         }
 
         $profile = $user->getOne('Profile');
-        $extended = $profile->get('extended');
-        $password = $extended['temp_password'] ?? '';
-        $activateBefore = $extended['activate_pass_before'] ?? 0;
+        $extended = (array)$profile->get('extended');
+        $resetBefore = $extended['reset_before'] ?? 0;
 
-        // срок ссылки истёк: временный пароль больше не нужен, чистим профиль
-        if ($activateBefore - time() <= 0) {
-            if (isset($extended['activate_pass_before']) || isset($extended['temp_password'])) {
-                unset($extended['activate_pass_before'], $extended['temp_password']);
+        // срок ссылки истёк: секрет больше не нужен, чистим профиль
+        if ($resetBefore - time() <= 0) {
+            if (isset($extended['reset_before']) || isset($extended['reset_token'])
+                || isset($extended['activate_pass_before']) || isset($extended['temp_password'])) {
+                unset($extended['reset_before'], $extended['reset_token'],
+                    $extended['activate_pass_before'], $extended['temp_password']);
                 $profile->set('extended', $extended);
                 $profile->save();
             }
             return [];
         }
 
-        if (!$password) {
+        // одноразовый секрет обязателен и сверяется до любого действия
+        if (!self::secretValid($secret, $extended['reset_token'] ?? '')) {
             return [];
         }
 
-        $user->set('password', $password);
-        // пароль не сохранён (например, событие OnUserBeforeSave) — ссылку не гасим, переход можно повторить
+        // новый пароль — тот, что ушёл в письме; не сохранился — ссылку не гасим, переход можно повторить
+        $user->set('password', self::passwordFromSecret($secret, $modx));
         if (!$user->save()) {
             return [];
         }
 
-        // временный пароль остаётся в профиле до истечения срока ссылки:
-        // повторный переход (предпросмотр письма, антивирус почты) выставит тот же пароль
+        // секрет гасим сразу — ссылка одноразовая
+        unset($extended['reset_token'], $extended['reset_before'],
+            $extended['activate_pass_before'], $extended['temp_password']);
+        $profile->set('extended', $extended);
+        $profile->save();
+
         $userData = array_merge($profile->toArray(), $user->toArray());
 
         if ($toPls && $userData) {
-            $modx->setPlaceholder($toPls, $userData);
+            $modx->setPlaceholders($userData, $toPls);
         }
 
         return $userData;
+    }
+
+    /**
+     * Сверка одноразового секрета ссылки с сохранённым хешем (constant-time).
+     * @param string $secret секрет из ссылки
+     * @param string $storedHash SHA-256 секрета из профиля
+     * @return bool
+     */
+    public static function secretValid(string $secret, string $storedHash): bool
+    {
+        return $secret !== '' && $storedHash !== ''
+            && hash_equals($storedHash, CodeGenerator::hashSecret($secret));
     }
 
     // ========== Deprecated proxies ==========

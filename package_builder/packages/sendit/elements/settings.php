@@ -61,6 +61,16 @@ return [
         'xtype' => 'textfield',
         'area' => 'uploads',
     ],
+    'si_blocked_ext_extra' => [
+        'value' => '',
+        'xtype' => 'textfield',
+        'area' => 'uploads',
+    ],
+    'si_max_session_upload_mb' => [
+        'value' => '100',
+        'xtype' => 'textfield',
+        'area' => 'uploads',
+    ],
     'si_default_admin' => [
         'value' => '1',
         'xtype' => 'textfield',
@@ -93,6 +103,26 @@ return [
     ],
     'si_max_sending_per_session' => [
         'value' => '2',
+        'xtype' => 'textfield',
+        'area' => 'security',
+    ],
+    'si_trusted_proxies' => [
+        'value' => '',
+        'xtype' => 'textfield',
+        'area' => 'security',
+    ],
+    'si_code_ip_hourly_limit' => [
+        'value' => '20',
+        'xtype' => 'textfield',
+        'area' => 'security',
+    ],
+    'si_code_ip_attempts' => [
+        'value' => '30',
+        'xtype' => 'textfield',
+        'area' => 'security',
+    ],
+    'si_pagination_max_limit' => [
+        'value' => '100',
         'xtype' => 'textfield',
         'area' => 'security',
     ],

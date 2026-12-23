@@ -130,6 +130,18 @@ try {
     assertSameUpload('shell-php', FileName::harden('../../shell.php'), 'Исполняемое расширение должно обезвреживаться.');
     assertSameUpload('shell-php.jpg', FileName::harden('shell.php.jpg'), 'Двойное расширение должно стать безопасным.');
 
+    // №15: опасные при отдаче браузеру расширения входят в блок-список.
+    assertSameUpload('logo-svg', FileName::harden('logo.svg'), 'SVG должен обезвреживаться.');
+    assertSameUpload('page-html', FileName::harden('page.html'), 'HTML должен обезвреживаться.');
+    assertSameUpload('index-htm', FileName::harden('index.htm'), 'HTM должен обезвреживаться.');
+    assertSameUpload('app-js', FileName::harden('app.js'), 'JS должен обезвреживаться.');
+    assertSameUpload('mod-mjs', FileName::harden('mod.mjs'), 'MJS должен обезвреживаться.');
+    assertSameUpload('data-xml', FileName::harden('data.xml'), 'XML должен обезвреживаться.');
+    assertSameUpload('page-xhtml', FileName::harden('page.xhtml'), 'XHTML должен обезвреживаться.');
+    // №15: расширяемость настройкой si_blocked_ext_extra.
+    assertSameUpload('book-epub', FileName::harden('book.epub', ['epub']), 'Расширение из si_blocked_ext_extra должно обезвреживаться.');
+    assertSameUpload('book.epub', FileName::harden('book.epub'), 'Без настройки нестандартное расширение остаётся как есть.');
+
     $modx = new modX();
     $modx->sanitizeCallback = static fn (array $params): string => '../Custom Folder/' . $params['sanitized'];
     $fileName = new FileName($modx);
@@ -208,6 +220,27 @@ try {
     ]);
     assertSameUpload(true, $uploaded['success'], 'Валидный чанк должен загрузиться.');
     assertSameUpload('abc', file_get_contents($sessionDirectory . 'foto.png'), 'Файл должен собраться внутри каталога сессии.');
+
+    // №15: потолок суммарного объёма загрузок на сессию (si_max_session_upload_mb).
+    $modxLimited = new class extends modX {
+        public function getOption(string $key, mixed $options = null, mixed $default = null): mixed
+        {
+            return $key === 'si_max_session_upload_mb' ? 1 : $default;
+        }
+    };
+    $uploaderLimited = new FileUploader($modxLimited, new Response($modxLimited), new SessionManager($modxLimited));
+    $overflow = $uploaderLimited->validateFiles([
+        'uploaddir' => $uploadRoot,
+        'basePath' => $root . '/',
+        'formName' => 'form',
+        'presetName' => 'upload',
+        'params' => ['allowExt' => 'jpg', 'maxSize' => 5, 'maxCount' => 5],
+        'sendIt' => $sendIt,
+        'filesData' => ['big.jpg' => 2 * 1024 * 1024],
+        'totalCount' => 0,
+        'session' => ['session_id' => 'sid-1'],
+    ]);
+    assertSameUpload(false, $overflow['success'], 'Превышение суммарного объёма сессии должно отклоняться.');
 
     $blockedRemove = $uploader->removeFile($baseConfig + [
         'path' => 'uploaded_files/sid-1/../../../outside.txt',

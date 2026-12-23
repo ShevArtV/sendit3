@@ -36,7 +36,7 @@ class SessionManager
     public function set(array $values = [], string $sessionId = '', string $className = 'SendIt'): void
     {
         $sessionId = $sessionId ?: ($_COOKIE['siSession'] ?? '');
-        if (!$sessionId) {
+        if (!$sessionId || !self::isValidId($sessionId)) {
             return;
         }
 
@@ -111,11 +111,33 @@ class SessionManager
         ]);
 
         foreach ($sessions as $session) {
-            if ($className === 'SendIt') {
-                FileSystem::removeDir($uploaddir . $session->get('session_id'), $this->modx);
+            $sessionId = (string)$session->get('session_id');
+            // файлы удаляем только для записей корректного вида; недопустимый id — чистим лишь строку
+            if ($className === 'SendIt' && self::isValidId($sessionId)) {
+                FileSystem::removeDir($uploaddir . $sessionId, $this->modx, $uploaddir);
             }
             $session->remove();
         }
+
+        // Служебные записи лимитов (антиспам по IP/сессии) чистим вместе с основными сессиями.
+        if ($className === 'SendIt') {
+            $this->modx->removeCollection('siSession', [
+                'class_name' => 'siRateLimit',
+                'createdon:<' => $max,
+            ]);
+        }
+    }
+
+    /**
+     * Допустимый session_id/ключ сессии: буквы, цифры, запятая, дефис, подчёркивание
+     * (PHP session_id, md5 при si_use_custom_session_id, внутренние ключи вида `code_<md5>`),
+     * но без `/`, `.`, `\` — путь `../` в каталог загрузок не выйдет.
+     * @param string $id
+     * @return bool
+     */
+    public static function isValidId(string $id): bool
+    {
+        return (bool)preg_match('/^[A-Za-z0-9,_\-]{1,128}$/', $id);
     }
 
     /**
@@ -124,7 +146,8 @@ class SessionManager
     public function generateId(): string
     {
         if ($this->modx->getOption('si_use_custom_session_id', '', false)) {
-            return md5(($_SERVER['REMOTE_ADDR'] ?? '') . ($_SERVER['HTTP_USER_AGENT'] ?? '') . time());
+            // Идентификатор сессии всегда криптослучайный: по нему нельзя предсказать чужой.
+            return bin2hex(random_bytes(16));
         }
 
         return session_id();

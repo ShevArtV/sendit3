@@ -8,12 +8,13 @@ use SendIt\Auth\CodeGenerator;
 use SendIt\Auth\Identification;
 
 $lu = $_GET['lu'] ?? false;
-if ($lu) {
+$lt = (string)($_GET['lt'] ?? '');
+if ($lu && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'HEAD') {
     $corePath = $modx->getOption('core_path', null, MODX_CORE_PATH);
     require_once $corePath . 'components/sendit/vendor/autoload.php';
 
     $toPls = $scriptProperties['toPls'] ?? false;
-    $userdata = Identification::activateUser(CodeGenerator::base64urlDecode($lu), $modx, $toPls);
+    $userdata = Identification::activateUser(CodeGenerator::base64urlDecode($lu), $modx, $toPls, $lt);
 
     if (!empty($userdata['extended']['autologin'])) {
         if (Identification::loginWithoutPass($userdata['username'], $modx, $userdata['extended']['autologin'])

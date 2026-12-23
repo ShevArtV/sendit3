@@ -37,7 +37,18 @@ class PaginationHandler
         $pageKey = ($params['pagination'] ?? '') . 'page';
 
         unset($params['SendIt']);
-        $params['limit'] = (int)($_REQUEST['limit'] ?? $params['limit'] ?? 10);
+        // limit из запроса ограничиваем потолком и не допускаем 0 (деление на ноль ниже).
+        $default = (int)($params['limit'] ?? 10) ?: 10;
+        $maxLimit = (int)$this->modx->getOption('si_pagination_max_limit', '', 100);
+        $limit = (int)($_REQUEST['limit'] ?? $default);
+        if ($limit < 1) {
+            $limit = $default;
+        }
+        // Значение самого пресета настройка не урезает: она ограничивает только запрос из браузера.
+        if ($maxLimit > 0 && $limit > max($maxLimit, $default)) {
+            $limit = max($maxLimit, $default);
+        }
+        $params['limit'] = $limit;
         $currentPage = !empty($_REQUEST[$pageKey]) ? (int)$_REQUEST[$pageKey] : 1;
 
         $hashParams = [];

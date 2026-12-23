@@ -12,12 +12,22 @@ require_once $corePath . 'components/sendit/vendor/autoload.php';
 
 $sessionManager = new SessionManager($modx);
 
+// Secure выставляем только по https, иначе кука не уедет на http-стендах.
+$secureCookie = ($modx->getOption('server_protocol') === 'https')
+    || (($_SERVER['HTTPS'] ?? '') !== '' && ($_SERVER['HTTPS'] ?? '') !== 'off');
+
 switch ($modx->event->name) {
     case 'OnHandleRequest':
         if (!($_COOKIE['siSession'] ?? '')) {
             $_COOKIE['siSession'] = $sessionManager->generateId();
             $expires = time() + $modx->getOption('si_storage_time', '', 86400);
-            setcookie('siSession', $_COOKIE['siSession'], $expires, '/', '', false, true);
+            setcookie('siSession', $_COOKIE['siSession'], [
+                'expires' => $expires,
+                'path' => '/',
+                'secure' => $secureCookie,
+                'httponly' => true,
+                'samesite' => 'Lax',
+            ]);
         }
         break;
     case 'OnMODXInit':
@@ -49,15 +59,23 @@ switch ($modx->event->name) {
             'sipowchallenge' => $powChallenge,
             'sibehaviorkey' => $behaviorKey,
         ]);
+        // Лимиты отправки на загрузке страницы НЕ обнуляем — иначе антиспам сбрасывался
+        // простой перезагрузкой. Их хранит отдельная запись лимитов (класс siRateLimit).
         $sessionManager->set(array_merge($token, [
-            'sendingLimits' => [],
             'powChallenge' => $powChallenge,
             'powTimestamp' => time(),
             'behaviorKey' => $behaviorKey,
         ]));
 
         $data = array_merge($cookies, $data);
-        setcookie('SendIt', json_encode($data), 0, '/');
+        // Кука SendIt читается фронтендом (не HttpOnly), но получает Secure (по https) и SameSite.
+        setcookie('SendIt', json_encode($data), [
+            'expires' => 0,
+            'path' => '/',
+            'secure' => $secureCookie,
+            'httponly' => false,
+            'samesite' => 'Lax',
+        ]);
 
         break;
     case 'OnLoadWebDocument':

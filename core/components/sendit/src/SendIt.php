@@ -59,6 +59,28 @@ class SendIt
     /** @var array<string, bool> */
     private array $sqlInjectionFields = [];
 
+    /**
+     * Служебные параметры пресета, которые не должны попадать в ответ клиенту: правила валидации,
+     * хуки, конфигурация аутентификации/групп, параметры писем и антиспама. Фронту они не нужны,
+     * а наружу раскрывают устройство форм и серверные настройки.
+     */
+    private const SERVICE_PARAMS = [
+        'hooks', 'snippet', 'method', 'validate', 'customValidators', 'validationErrorMessage',
+        'extends', 'strictValidation',
+        'usergroups', 'usergroupsField', 'allowedUsergroups', 'registerFields', 'updateFields',
+        'passwordField', 'usernameField', 'loginField', 'secretField', 'errorFieldName',
+        'activation', 'moderate', 'autoLogin', 'rememberme', 'authenticateContexts',
+        'activationResourceId', 'activationUrlTime', 'afterLoginRedirectId', 'user_exist', 'authHideUser',
+        'codeField', 'codeMode', 'codeSender', 'codeSenderPath', 'codeLength', 'codeTtl',
+        'codeResendDelay', 'codeAttempts', 'codeHourlyLimit',
+        'emailFrom', 'emailTo', 'emailSubject', 'emailBCC', 'emailCC', 'emailReplyTo', 'emailTpl',
+        'fiTpl', 'fiSubject', 'fiFrom', 'fiReplyTo', 'fiCC', 'fiBCC',
+        'fiarTpl', 'fiarSubject', 'fiarFrom', 'fiarReplyTo', 'fiarCC', 'fiarBCC', 'fiarToField',
+        'formName', 'formFields', 'store',
+        'antispam', 'sendingPerSession', 'pauseBetweenSending',
+        'attachFilesToEmail', 'allowFiles',
+    ];
+
     public function __construct(\modX $modx, string $presetName = '', string $formName = '')
     {
         $this->modx = $modx;
@@ -81,7 +103,10 @@ class SendIt
         $unsetParamsList = $this->modx->getOption('si_unset_params', '', 'emailTo,extends');
         $this->unsetParamsList = array_merge(
             explode(',', $unsetParamsList),
-            ['_pow_nonce', '_behavior_signature', 'isBot', 'usePoW', 'powDifficulty', 'useBehaviorSign', 'maxBotScore', 'minFillTime']
+            // антибот/служебные поля запроса
+            ['_pow_nonce', '_behavior_signature', 'isBot', 'usePoW', 'powDifficulty', 'useBehaviorSign', 'maxBotScore', 'minFillTime'],
+            // наружу уходит только то, что нужно фронту; служебная конфигурация пресета — нет
+            self::SERVICE_PARAMS
         );
 
         $uploaddir = $this->modx->getOption('si_uploaddir', '', '[[+assetsUrl]]components/sendit/uploaded_files/');
@@ -322,6 +347,10 @@ class SendIt
         if (!empty($this->params['useBehaviorSign'])) {
             $behaviorResult = $this->verifyBehaviorSignature($originalPowChallenge);
             if (!$behaviorResult['success']) {
+                // задача PoW уже сменилась: без новой повторная отправка с этой страницы не пройдёт
+                if (!empty($this->newPowChallenge)) {
+                    $behaviorResult['data']['_newPowChallenge'] = $this->newPowChallenge;
+                }
                 return $behaviorResult;
             }
         }
@@ -331,6 +360,7 @@ class SendIt
             'hooks' => $this->hooks,
             'session' => $this->session,
             'formName' => $this->formName,
+            'presetName' => $this->presetName,
             'sendIt' => $this,
         ]);
 

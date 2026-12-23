@@ -11,6 +11,8 @@ final class FileName
         'php', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'phps', 'pht', 'phtm', 'phtml', 'phar',
         'shtml', 'shtm', 'cgi', 'pl', 'py', 'rb', 'sh', 'bash', 'exe', 'com', 'bat', 'cmd', 'msi',
         'jsp', 'jspx', 'asp', 'aspx', 'asa', 'asax', 'cer', 'htaccess', 'htpasswd', 'user', 'ini', 'conf',
+        // опасны при отдаче браузеру (XSS/скрипты), даже если это «не исполняемый» на сервере тип
+        'svg', 'xml', 'xhtml', 'html', 'htm', 'js', 'mjs',
     ];
 
     private const NAME_LIMIT = 100;
@@ -18,10 +20,17 @@ final class FileName
 
     private \modX $modx;
     private bool $inEvent = false;
+    /** @var string[] дополнительные запрещённые расширения из настройки si_blocked_ext_extra */
+    private array $extraBlocked = [];
 
     public function __construct(\modX $modx)
     {
         $this->modx = $modx;
+        $extra = (string)$modx->getOption('si_blocked_ext_extra', null, '');
+        $this->extraBlocked = array_values(array_filter(array_map(
+            static fn ($e) => strtolower(trim((string)$e)),
+            explode(',', $extra)
+        ), 'strlen'));
     }
 
     public function sanitize(
@@ -31,7 +40,7 @@ final class FileName
         string $presetName,
         object $sendIt
     ): string {
-        $sanitized = self::harden(self::defaultName($name));
+        $sanitized = self::harden(self::defaultName($name), $this->extraBlocked);
         if ($this->inEvent) {
             return $sanitized;
         }
@@ -59,7 +68,7 @@ final class FileName
         }
 
         return is_string($custom) && trim($custom) !== ''
-            ? self::harden($custom)
+            ? self::harden($custom, $this->extraBlocked)
             : $sanitized;
     }
 
@@ -72,7 +81,12 @@ final class FileName
         return $extension !== '' ? $base . '.' . $extension : $base;
     }
 
-    public static function harden(string $name): string
+    /**
+     * @param string $name
+     * @param string[] $extraBlocked дополнительно запрещённые расширения (из настройки сайта)
+     * @return string
+     */
+    public static function harden(string $name, array $extraBlocked = []): string
     {
         $name = str_replace(["\0", '\\'], ['', '/'], $name);
         $segments = explode('/', $name);
@@ -89,7 +103,8 @@ final class FileName
         [$base, $extension] = self::split($filePart);
         $base = self::transliterate($base);
         $extension = self::normalizeExtension($extension);
-        if ($extension !== '' && in_array($extension, self::BLOCKED_EXTENSIONS, true)) {
+        $blocked = $extraBlocked ? array_merge(self::BLOCKED_EXTENSIONS, $extraBlocked) : self::BLOCKED_EXTENSIONS;
+        if ($extension !== '' && in_array($extension, $blocked, true)) {
             $base = self::transliterate($base . '-' . $extension);
             $extension = '';
         }

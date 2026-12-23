@@ -58,7 +58,7 @@ class StubSession
 }
 
 $src = __DIR__ . '/../core/components/sendit/src/';
-foreach (['Log/Logger.php', 'Util/FileSystem.php', 'Session/SessionManager.php', 'Auth/CodeSenderInterface.php', 'Auth/Senders/EmailCodeSender.php', 'Auth/AuthCode.php'] as $file) {
+foreach (['Log/Logger.php', 'Util/FileSystem.php', 'Session/SessionManager.php', 'Security/ClientIp.php', 'Auth/CodeSenderInterface.php', 'Auth/Senders/EmailCodeSender.php', 'Auth/AuthCode.php'] as $file) {
     require_once $src . $file;
 }
 

@@ -8,6 +8,7 @@ namespace SendIt\Form;
 
 use SendIt\Http\Redirect;
 use SendIt\Http\Response;
+use SendIt\Security\RateLimit;
 use SendIt\Session\SessionManager;
 
 class FormProcessor
@@ -43,9 +44,17 @@ class FormProcessor
         $hooks = $config['hooks'];
         $session = $config['session'];
         $formName = $config['formName'];
+        // Лимит привязываем к имени пресета (проверяется сервером), а не к formName из заголовка:
+        // сменой formName квоту не обнулить. Пустой пресет — на formName как запасной ключ.
+        $limitKey = (string)($config['presetName'] ?? '') ?: $formName;
         $sendIt = $config['sendIt'] ?? null;
 
-        $result = $this->checkPossibilityWork($params, $hooks, $session, $formName);
+        // Нормализуем порядок: хуки сохранения формы и писем идут после хуков аутентификации,
+        // поэтому секретные поля (пароль) снимаются до сохранения при любом порядке в пресете сайта.
+        $hooks = self::orderHooks($hooks);
+        $params['hooks'] = implode(',', $hooks);
+
+        $result = $this->checkPossibilityWork($params, $hooks, $session, $limitKey);
 
         $this->modx->invokeEvent('OnCheckPossibilityWork', [
             'formName' => $formName,
@@ -65,15 +74,10 @@ class FormProcessor
             return $result;
         }
 
-        if (in_array('FormItAutoResponder', $hooks) || !empty($params['antispam'])) {
-            $countSending = 0;
-            if (isset($session['sendingLimits'][$formName]['countSending'])) {
-                $countSending = (int)$session['sendingLimits'][$formName]['countSending'];
-            }
-            $session['sendingLimits'][$formName]['countSending'] = ++$countSending;
-            $session['sendingLimits'][$formName]['lastSendingTime'] = time();
-            $this->sessionManager->set(['sendingLimits' => $session['sendingLimits']]);
-        }
+        $rateLimit = in_array('FormItAutoResponder', $hooks) || !empty($params['antispam'])
+            ? $this->rateLimit($params, $hooks, $session)
+            : null;
+        $rateLimit?->hit($limitKey);
 
         $snippet = !empty($params['snippet']) ? $params['snippet'] : 'FormIt';
 
@@ -82,6 +86,7 @@ class FormProcessor
                 $this->runSnippet('FormIt', $params);
                 $result = $this->handleFormIt($params);
                 if (!$result['success']) {
+                    $rateLimit?->refund($limitKey);
                     return $this->response->error($result['message'], $result['data']);
                 }
             }
@@ -91,6 +96,9 @@ class FormProcessor
 
         $this->runSnippet('FormIt', $params);
         $result = $this->handleFormIt($params);
+        if (!$result['success']) {
+            $rateLimit?->refund($limitKey);
+        }
         $status = $result['success'] ? 'success' : 'error';
 
         return $this->response->$status($result['message'], $result['data']);
@@ -166,7 +174,7 @@ class FormProcessor
      * @param string $formName
      * @return array
      */
-    private function checkPossibilityWork(array $params, array $hooks, array $session, string $formName): array
+    private function checkPossibilityWork(array $params, array $hooks, array $session, string $limitKey): array
     {
         if (!in_array('email', $hooks)
             && !in_array('FormItAutoResponder', $hooks)
@@ -181,29 +189,61 @@ class FormProcessor
         $maxSendingCount = $params['sendingPerSession']
             ?? $this->modx->getOption('si_max_sending_per_session', '', 2);
 
-        $now = time();
-        $countSending = 0;
-        $lastSendingTime = $now - $pause;
-
-        if (isset($session['sendingLimits'][$formName])) {
-            $countSending = (int)($session['sendingLimits'][$formName]['countSending'] ?? 0);
-            $lastSendingTime = (int)($session['sendingLimits'][$formName]['lastSendingTime'] ?? $now - $pause);
+        [$reason, $value] = $this->rateLimit($params, $hooks, $session)->check($limitKey, (int)$maxSendingCount, (int)$pause);
+        if ($reason === 'count') {
+            return $this->response->error('si_msg_count_sending_err', [], ['count' => $value]);
         }
-
-        $timePassed = $now - $lastSendingTime;
-
-        if ($timePassed >= $pause && $countSending < $maxSendingCount) {
-            return $this->response->success();
-        }
-
-        if ($countSending >= $maxSendingCount) {
-            return $this->response->error('si_msg_count_sending_err', [], ['count' => $maxSendingCount]);
-        }
-
-        if ($timePassed < $pause) {
-            return $this->response->error('si_msg_pause_err', [], ['left' => $pause - $timePassed]);
+        if ($reason === 'pause') {
+            return $this->response->error('si_msg_pause_err', [], ['left' => $value]);
         }
 
         return $this->response->success();
+    }
+
+    /**
+     * @param array $params
+     * @param array $hooks
+     * @param array $session
+     * @return RateLimit
+     */
+    private function rateLimit(array $params, array $hooks, array $session): RateLimit
+    {
+        $recipient = '';
+        if (in_array('FormItAutoResponder', $hooks)) {
+            $recipient = $_POST[($params['fiarToField'] ?? '') ?: 'email'] ?? '';
+        }
+        return new RateLimit(
+            $this->modx,
+            $this->sessionManager,
+            (string)($session['session_id'] ?? ''),
+            is_scalar($recipient) ? (string)$recipient : ''
+        );
+    }
+
+    /** Хуки, сохраняющие форму/отправляющие письма: всегда после хуков аутентификации. */
+    private const DEFERRED_HOOKS = ['FormItSaveForm', 'email', 'FormItAutoResponder'];
+
+    /**
+     * Переносит хуки сохранения формы и писем в конец, сохраняя порядок остальных.
+     * @param array|string $hooks
+     * @return array
+     */
+    public static function orderHooks(array|string $hooks): array
+    {
+        $list = is_array($hooks)
+            ? $hooks
+            : array_values(array_filter(array_map('trim', explode(',', (string)$hooks)), 'strlen'));
+
+        $front = [];
+        $deferred = [];
+        foreach ($list as $hook) {
+            if (in_array($hook, self::DEFERRED_HOOKS, true)) {
+                $deferred[] = $hook;
+            } else {
+                $front[] = $hook;
+            }
+        }
+
+        return array_merge($front, $deferred);
     }
 }
