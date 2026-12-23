@@ -4,6 +4,9 @@ return [
     'siActivateEmail' => [
         'content' => 'file:elements/chunks/emails/activateEmail.tpl',
     ],
+    'siAccountExistsEmail' => [
+        'content' => 'file:elements/chunks/emails/accountExistsEmail.tpl',
+    ],
     'siDefaultEmail' => [
         'content' => 'file:elements/chunks/emails/defaultEmail.tpl',
     ],

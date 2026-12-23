@@ -66,6 +66,11 @@ return [
         'xtype' => 'textfield',
         'area' => 'uploads',
     ],
+    'si_check_file_content' => [
+        'value' => '1',
+        'xtype' => 'combo-boolean',
+        'area' => 'uploads',
+    ],
     'si_max_session_upload_mb' => [
         'value' => '100',
         'xtype' => 'textfield',

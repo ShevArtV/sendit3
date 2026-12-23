@@ -53,6 +53,9 @@ function check(bool $ok, string $msg): void
     }
 }
 
+require_once __DIR__ . '/../core/components/sendit/src/Auth/Identification.php';
+require_once __DIR__ . '/../core/components/sendit/src/Auth/ExistingAccount.php';
+
 $dir = __DIR__ . '/../core/components/sendit/elements/snippets/validators/';
 
 $runValidator = static function (string $file, array $rows, array $options, array $scriptProperties): ValidatorStub {
@@ -87,5 +90,15 @@ check($v->errors['email'] === 'Проверьте правильность вв�
 
 $v = $runValidator($dir . 'validator.userexists.php', [[5]], ['si_auth_hide_user' => false], []);
 check($v->errors['email'] === 'Пользователь уже существует.', 'userExists + hide=0: прежнее сообщение.');
+
+/* ── userExists в регистрации с письмом активации: занятость почты не показывается ── */
+$register = ['method' => 'register', 'activation' => 1, 'fiarTpl' => 'siActivateEmail',
+    'hooks' => 'Identification,FormItSaveForm,FormItAutoResponder', 'email.vTextUserExists' => 'Почта занята.'];
+$v = $runValidator($dir . 'validator.userexists.php', [[5]], ['si_auth_hide_user' => true], $register);
+check(empty($v->errors), 'userExists: регистрация с письмом не сообщает о занятой почте.');
+$v = $runValidator($dir . 'validator.userexists.php', [[5]], ['si_auth_hide_user' => false], $register);
+check(isset($v->errors['email']), 'userExists + hide=0: сайт осознанно показывает ошибку.');
+$v = $runValidator($dir . 'validator.userexists.php', [[5]], ['si_auth_hide_user' => true], ['activation' => 0] + $register);
+check(isset($v->errors['email']), 'userExists: без активации дубликат блокируется.');
 
 echo "OK enum-validators\n";

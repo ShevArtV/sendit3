@@ -76,6 +76,7 @@ class SendIt
         'emailFrom', 'emailTo', 'emailSubject', 'emailBCC', 'emailCC', 'emailReplyTo', 'emailTpl',
         'fiTpl', 'fiSubject', 'fiFrom', 'fiReplyTo', 'fiCC', 'fiBCC',
         'fiarTpl', 'fiarSubject', 'fiarFrom', 'fiarReplyTo', 'fiarCC', 'fiarBCC', 'fiarToField',
+        'accountExistsTpl', 'accountExistsSubject',
         'formName', 'formFields', 'store',
         'antispam', 'sendingPerSession', 'pauseBetweenSending',
         'attachFilesToEmail', 'allowFiles',

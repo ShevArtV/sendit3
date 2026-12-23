@@ -31,7 +31,11 @@ $hide = isset($scriptProperties['authHideUser']) && $scriptProperties['authHideU
     ? (bool)$scriptProperties['authHideUser']
     : (bool)$modx->getOption('si_auth_hide_user', null, true);
 
-if (!empty($userId)) {
+// Регистрация с письмом отвечает одинаково для любой почты: занятый адрес обработает хук Identification.
+$uniform = $key === 'email' && $param === 'email'
+    && \SendIt\Auth\ExistingAccount::applies($modx, $scriptProperties);
+
+if (!empty($userId) && !$uniform) {
     $default = $hide ? 'Проверьте правильность введённых данных.' : 'Пользователь уже существует.';
     $msg = $scriptProperties[$key . '.vTextUserExists'] ?? $default;
     $validator->addError($key, $msg);

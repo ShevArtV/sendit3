@@ -18,6 +18,7 @@ class FileUploader
     private int $roundPrecision;
     /** Потолок суммарного объёма загрузок на сессию, байт (0 — без лимита). */
     private int $maxSessionUpload;
+    private bool $checkContent;
 
     /**
      * @param \modX $modx
@@ -32,6 +33,7 @@ class FileUploader
         $this->fileName = new FileName($modx);
         $this->roundPrecision = (int)$modx->getOption('si_precision', '', 2);
         $this->maxSessionUpload = max(0, (int)$modx->getOption('si_max_session_upload_mb', '', 100)) * 1024 * 1024;
+        $this->checkContent = (bool)$modx->getOption('si_check_file_content', '', true);
     }
 
     /**
@@ -311,6 +313,14 @@ class FileUploader
 
         FileSystem::removeDir($dir, $this->modx);
 
+        if ($this->checkContent && !$this->contentAllowed($filename, $fileExt)) {
+            @unlink($filename);
+            $sizes = $session['uploadedSize'] ?? [];
+            unset($sizes[$safeName]);
+            $this->sessionManager->set(['uploadedSize' => $sizes]);
+            return $this->response->error('si_msg_file_content_err', [], ['filename' => $displayName]);
+        }
+
         return $this->response->success($msg, [
             'path' => $relativePath,
             'percent' => "{$percent}%",
@@ -318,6 +328,21 @@ class FileUploader
             'savedName' => $safeName,
             'chunkId' => $chunkId,
         ]);
+    }
+
+    /**
+     * @param string $path
+     * @param string $extension
+     * @return bool
+     */
+    private function contentAllowed(string $path, string $extension): bool
+    {
+        $result = FileContent::matches($path, $extension);
+        if ($result === null) {
+            $this->modx->log(\modX::LOG_LEVEL_ERROR, '[SendIt] Содержимое файла не проверено: нет расширения PHP fileinfo');
+        }
+
+        return $result !== false;
     }
 
     /**

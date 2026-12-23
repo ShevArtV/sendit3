@@ -58,6 +58,10 @@ class Identification
         $moderate = $this->config['moderate'] ?? false;
         $activationResourceId = $this->config['activationResourceId'] ?? $this->modx->getOption('site_start', '', 1);
 
+        $ownerEmail = ExistingAccount::applies($this->modx, $this->config)
+            ? ExistingAccount::ownerEmail($this->modx, $this->config, (string)$email)
+            : '';
+        $visitor = $this->modx->user;
         $this->modx->user = $this->modx->getObject(\MODX\Revolution\modUser::class, 1);
 
         $groups = $this->resolveRegisterGroups();
@@ -72,7 +76,8 @@ class Identification
         // задаёт сервер, из формы они не принимаются
         $values = self::allowedValues($this->values, $this->config['registerFields'] ?? '');
         $values['username'] = $this->values[$usernameField];
-        $values['email'] = $this->values['email'];
+        // занятый адрес: процессор без почты учётку не создаст, но проверит остальные поля
+        $values['email'] = $ownerEmail === '' ? $this->values['email'] : '';
         $values[$passwordField] = $password;
         $values['password'] = $password;
         $values['specifiedpassword'] = $password;
@@ -101,7 +106,11 @@ class Identification
 
         $response = $this->modx->runProcessor('Security/User/Create', $values);
 
+        if ($ownerEmail !== '') {
+            $this->modx->user = $visitor;
+        }
         if ($errors = $response->getFieldErrors()) {
+            $failed = false;
             foreach ($errors as $error) {
                 $key = $error->getField();
                 if ($error->getField() === 'username') {
@@ -110,9 +119,20 @@ class Identification
                 if (in_array($error->getField(), ['password', 'specifiedpassword'])) {
                     $key = $passwordField;
                 }
+                if ($ownerEmail !== '' && $key === 'email') {
+                    continue;
+                }
                 $this->hook->addError($key, $error->getMessage());
+                $failed = true;
             }
-            return false;
+            if ($failed || $ownerEmail === '') {
+                return false;
+            }
+        }
+        if ($ownerEmail !== '') {
+            ExistingAccount::prepareLetter($this->modx, $this->hook, $this->config, $ownerEmail);
+            $this->keepOutOfSavedForm(['password', 'confirmUrl']);
+            return true;
         }
 
         $this->modx->user = $this->modx->getObject(\MODX\Revolution\modUser::class, $response->response['object']['id']);

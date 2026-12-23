@@ -75,6 +75,7 @@ class modX
     }
 }
 
+require_once __DIR__ . '/../core/components/sendit/src/Upload/FileContent.php';
 require_once __DIR__ . '/../core/components/sendit/src/Upload/FileName.php';
 require_once __DIR__ . '/../core/components/sendit/src/Upload/PathGuard.php';
 require_once __DIR__ . '/../core/components/sendit/src/Util/FileSystem.php';
@@ -183,7 +184,7 @@ try {
     ];
     $session = ['session_id' => 'sid-1'];
     $validation = $uploader->validateFiles($baseConfig + [
-        'filesData' => ['Фото.PNG' => 3],
+        'filesData' => ['Фото.PNG' => 14, 'fake.jpg' => 14],
         'totalCount' => 0,
         'session' => $session,
     ]);
@@ -193,6 +194,7 @@ try {
     $session = $sessionManager->get();
     assertUpload(isset($session['uploadFiles']['foto.png']), 'Валидация должна сохранить allowlist в сессию.');
 
+    $gif = base64_decode('R0lGODlhAQABAAAAACw=');
     $uploadConfig = $baseConfig + ['session' => $session];
     $unvalidated = $uploader->uploadChunk($uploadConfig + [
         'content' => '<?php',
@@ -215,11 +217,21 @@ try {
     assertSameUpload(false, $wrongLength['success'], 'Размер должен совпадать с validate_files.');
 
     $uploaded = $uploader->uploadChunk($uploadConfig + [
-        'content' => 'abc',
-        'headers' => ['x-content-name' => 'Фото.PNG', 'x-chunk-id' => 0, 'x-total-length' => 3],
+        'content' => $gif,
+        'headers' => ['x-content-name' => 'Фото.PNG', 'x-chunk-id' => 0, 'x-total-length' => 14],
     ]);
     assertSameUpload(true, $uploaded['success'], 'Валидный чанк должен загрузиться.');
-    assertSameUpload('abc', file_get_contents($sessionDirectory . 'foto.png'), 'Файл должен собраться внутри каталога сессии.');
+    assertSameUpload($gif, file_get_contents($sessionDirectory . 'foto.png'), 'Файл должен собраться внутри каталога сессии.');
+
+    $fake = $uploader->uploadChunk(array_merge($uploadConfig, [
+        'session' => $sessionManager->get(),
+        'content' => 'просто..',
+        'headers' => ['x-content-name' => 'fake.jpg', 'x-chunk-id' => 0, 'x-total-length' => 14],
+    ]));
+    assertSameUpload(false, $fake['success'], 'Содержимое не по расширению должно отклоняться.');
+    assertSameUpload('si_msg_file_content_err', $fake['message'], 'Причина отказа — содержимое.');
+    assertUpload(!file_exists($sessionDirectory . 'fake.jpg'), 'Отклонённый файл удаляется.');
+    assertUpload(!isset($sessionManager->get()['uploadedSize']['fake.jpg']), 'Отклонённый файл не занимает лимит сессии.');
 
     // №15: потолок суммарного объёма загрузок на сессию (si_max_session_upload_mb).
     $modxLimited = new class extends modX {
